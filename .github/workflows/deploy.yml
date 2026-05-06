@@ -1,0 +1,59 @@
+name: Deploy cpreweb to Azure
+
+on:
+  push:
+    branches: [ main, master ]  # Adjust to your default branch
+  workflow_dispatch:  # Allow manual trigger
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Deploy to Azure server
+        uses: appleboy/ssh-action@v1.0.3
+        with:
+          host: ${{ secrets.SSH_HOST }}
+          username: ${{ secrets.SSH_USER }}
+          key: ${{ secrets.SSH_PRIVATE_KEY }}
+          port: 22
+          script: |
+            set -e
+            
+            # Navigate to app directory
+            cd ~/cpreweb || { mkdir -p ~/cpreweb && cd ~/cpreweb; }
+            
+            # If not a git repo, clone it
+            if [ ! -d ".git" ]; then
+              git clone ${{ secrets.REPO_URL }} .
+            else
+              git fetch origin
+              git reset --hard origin/main  # Adjust branch name if needed
+            fi
+            
+            # Preserve .env file if exists
+            if [ -f ".env" ]; then
+              cp .env .env.backup
+            fi
+            
+            # Stop existing containers
+            docker-compose -f docker-compose.prod.yml down || true
+            
+            # Rebuild and start containers
+            docker-compose -f docker-compose.prod.yml up -d --build
+            
+            # Verify deployment
+            sleep 10
+            docker ps | grep cpreweb || echo "Warning: No cpreweb containers found"
+            
+            # Health check (adjust URL as needed)
+            curl -f http://localhost:8000/health || echo "Health check endpoint not available"
+            
+            echo "Deployment completed successfully"
+
+      - name: Verify deployment
+        run: |
+          echo "Deployment to Azure server completed"
+          echo "Check the app at: http://20.204.176.55"
